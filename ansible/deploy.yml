@@ -1,0 +1,20 @@
+- name: Deploy student-app locally
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    image_tag: "student-app:latest"
+    app_port: "18080"
+
+  tasks:
+    - name: Ensure container is running
+      community.docker.docker_container:
+        name: student-app
+        image: "{{ image_tag }}"
+        state: started
+        restart_policy: unless-stopped
+        ports:
+          - "127.0.0.1:{{ app_port }}:8080"
+        # Ждем, пока healthcheck пройдет
+        wait: yes
+        wait_timeout: 30
