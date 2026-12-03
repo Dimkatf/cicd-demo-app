@@ -9,10 +9,6 @@ pipeline {
         string(name: 'APP_PORT', defaultValue: '18080', description: 'Порт хоста для приложения')
     }
 
-    environment {
-        IMAGE_TAG = "student-app:${env.BUILD_NUMBER}-${sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()}"
-    }
-
     stages {
         stage('Checkout') {
             steps {
@@ -28,23 +24,19 @@ pipeline {
         stage('Validate') {
             steps {
                 script {
-                    // Проверка на пустые строки
                     if (!params.REPO_URL?.trim() || !params.GIT_BRANCH?.trim()) {
                         error "Ошибка: REPO_URL или GIT_BRANCH не могут быть пустыми"
                     }
                     
-                    // Проверка порта
                     def port = params.APP_PORT.toInteger()
                     if (port < 1024 || port > 65535) {
                         error "Ошибка: APP_PORT должен быть в диапазоне от 1024 до 65535"
                     }
 
-                    // Проверка запрета деплоя без тестов
                     if (params.DEPLOY == true && params.RUN_TESTS == false) {
                         error "Ошибка: Запрещено развертывание (DEPLOY=true) без запуска тестов (RUN_TESTS=false)"
                     }
 
-                    // Проверка обязательных файлов
                     def required = ['Dockerfile', 'ansible/deploy.yml', 'app.py', 'src', 'tests']
                     required.each { item ->
                         if (!fileExists(item)) { error "Отсутствует обязательный элемент: ${item}" }
@@ -56,8 +48,15 @@ pipeline {
 
         stage('Lint') {
             steps {
-                sh 'pip install flake8'
-                sh 'flake8 src tests app.py'
+                sh '''
+                    # Создаем виртуальное окружение, если его нет, и активируем
+                    python3 -m venv .venv
+                    . .venv/bin/activate
+                    
+                    # Устанавливаем flake8 и запускаем линтер
+                    pip install flake8
+                    flake8 src tests app.py
+                '''
             }
         }
 
@@ -66,9 +65,14 @@ pipeline {
                 expression { params.RUN_TESTS == true }
             }
             steps {
-                sh 'pip install coverage'
-                sh 'coverage run -m unittest discover -s tests -v'
-                sh 'coverage xml -o coverage.xml'
+                sh '''
+                    python3 -m venv .venv
+                    . .venv/bin/activate
+                    
+                    pip install coverage
+                    coverage run -m unittest discover -s tests -v
+                    coverage xml -o coverage.xml
+                '''
                 archiveArtifacts artifacts: 'coverage.xml', fingerprint: true
             }
         }
@@ -76,21 +80,26 @@ pipeline {
         stage('Build Image') {
             steps {
                 script {
-                    // Создаем build-info.txt
+                    // Формируем тег прямо здесь
+                    def shortSha = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    def imageTag = "student-app:${env.BUILD_NUMBER}-${shortSha}"
+                    
                     def sha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
-                    writeFile file: 'build-info.txt', text: "SHA: ${sha}\nВетка: ${params.GIT_BRANCH}\nСборка: ${env.BUILD_NUMBER}\nОбраз: ${env.IMAGE_TAG}\n"
+                    writeFile file: 'build-info.txt', text: "SHA: ${sha}\nВетка: ${params.GIT_BRANCH}\nСборка: ${env.BUILD_NUMBER}\nОбраз: ${imageTag}\n"
                     
                     // Сборка Docker-образа
-                    sh "docker build -t ${env.IMAGE_TAG} ."
+                    sh "docker build -t ${imageTag} ."
                     
                     archiveArtifacts artifacts: 'build-info.txt', fingerprint: true
+                    
+                    // Сохраняем тег для следующих стадий
+                    env.IMAGE_TAG = imageTag
                 }
             }
         }
 
         stage('Deploy') {
-            when {
-                expression { params.DEPLOY == true }
+            when {expression { params.DEPLOY == true }
             }
             steps {
                 sh "ansible-playbook ansible/deploy.yml --extra-vars 'image_tag=${env.IMAGE_TAG} app_port=${params.APP_PORT}'"
@@ -101,14 +110,13 @@ pipeline {
             when {
                 expression { params.DEPLOY == true }
             }
-steps {
-                sh "curl --fail
-        http://127.0.0.1:${params.APP_PORT}/health"
+            steps {
+                sh "curl --fail http://127.0.0.1:${params.APP_PORT}/health"
             }
         }
     }
 
-         post {
+    post {
         success {
             echo "Пайплайн успешно завершен."
         }
