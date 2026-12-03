@@ -1,6 +1,7 @@
 import unittest
 import json
 
+
 class TestApp(unittest.TestCase):
     def test_health_response(self):
         # Проверяем, что мы можем сформировать правильный ответ для /health

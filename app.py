@@ -3,6 +3,7 @@ from urllib.parse import urlparse, parse_qs
 import json
 from src.calculator import add
 
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -32,6 +33,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_response(404)
             self.end_headers()
+
 
 if __name__ == '__main__':
     server = HTTPServer(('0.0.0.0', 8080), Handler)
