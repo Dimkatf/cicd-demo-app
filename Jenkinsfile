@@ -10,7 +10,6 @@ pipeline {
     }
 
     environment {
-        // Формируем уникальный тег для образа: номер сборки + короткий SHA
         IMAGE_TAG = "student-app:${env.BUILD_NUMBER}-${sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()}"
     }
 
@@ -103,7 +102,8 @@ pipeline {
                 expression { params.DEPLOY == true }
             }
 steps {
-                sh "curl --fail http://127.0.0.1:${params.APP_PORT}/health"
+                sh "curl --fail
+        http://127.0.0.1:${params.APP_PORT}/health"
             }
         }
     }
