@@ -44,6 +44,7 @@ class TestCalculator(unittest.TestCase):
 if __name__ == '__main__':
     unittest.main()
 
+
 class BrokenTest(unittest.TestCase):
     def test_broken(self):
         self.fail("This test is broken")
