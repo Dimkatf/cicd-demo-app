@@ -12,6 +12,6 @@ class TestApp(unittest.TestCase):
         from src.calculator import add
         result = add(2, 3)
         self.assertEqual(result, 5)
-        
+
         response = {"result": result}
         self.assertEqual(json.dumps(response), '{"result": 5}')

@@ -6,13 +6,15 @@ from src.calculator import add
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
-        
+
+        # 1. Проверка здоровья
         if parsed.path == '/health':
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
             self.wfile.write(json.dumps({"status": "ok"}).encode())
-            
+
+        # 2. Сложение
         elif parsed.path == '/add':
             params = parse_qs(parsed.query)
             try:
