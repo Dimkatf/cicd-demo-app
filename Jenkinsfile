@@ -4,20 +4,24 @@ pipeline {
     parameters {
         string(name: 'REPO_URL', defaultValue: 'https://github.com/Dimkatf/cicd-demo-app.git', description: 'URL репозитория')
         string(name: 'GIT_BRANCH', defaultValue: 'master', description: 'Ветка для сборки')
-        booleanParam(name: 'RUN_TESTS', defaultValue: true, description: 'Запускать ли unit-тесты?')
+        booleanParam(name: 'RUN_TESTS', defaultValue: true, description: 'Запускать ли тесты')
+        booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Разрешить локальный деплой')
+        string(name: 'APP_PORT', defaultValue: '18080', description: 'Порт хоста для приложения')
+    }
+
+    environment {
+        // Формируем уникальный тег для образа: номер сборки + короткий SHA
+        IMAGE_TAG = "student-app:${env.BUILD_NUMBER}-${sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()}"
     }
 
     stages {
         stage('Checkout') {
             steps {
-                // Получаем код по параметрам
                 git url: "${params.REPO_URL}", branch: "${params.GIT_BRANCH}"
-                
-                // Выводим имя ветки и SHA в консоль
                 script {
-                    def commitSha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
                     echo "Ветка: ${params.GIT_BRANCH}"
-                    echo "Полный SHA коммита: ${commitSha}"
+                    echo "SHA коммита: ${sh(script: 'git rev-parse HEAD', returnStdout: true).trim()}"
+                    echo "Номер сборки: ${env.BUILD_NUMBER}"
                 }
             }
         }
@@ -25,19 +29,36 @@ pipeline {
         stage('Validate') {
             steps {
                 script {
-                    // Проверка обязательных файлов и папок
-                    def required = ['README.md', 'requirements.txt', 'src', 'tests']
-                    def missing = []
+                    // Проверка на пустые строки
+                    if (!params.REPO_URL?.trim() || !params.GIT_BRANCH?.trim()) {
+                        error "Ошибка: REPO_URL или GIT_BRANCH не могут быть пустыми"
+                    }
+                    
+                    // Проверка порта
+                    def port = params.APP_PORT.toInteger()
+                    if (port < 1024 || port > 65535) {
+                        error "Ошибка: APP_PORT должен быть в диапазоне от 1024 до 65535"
+                    }
+
+                    // Проверка запрета деплоя без тестов
+                    if (params.DEPLOY == true && params.RUN_TESTS == false) {
+                        error "Ошибка: Запрещено развертывание (DEPLOY=true) без запуска тестов (RUN_TESTS=false)"
+                    }
+
+                    // Проверка обязательных файлов
+                    def required = ['Dockerfile', 'ansible/deploy.yml', 'app.py', 'src', 'tests']
                     required.each { item ->
-                        if (!fileExists(item)) {
-                            missing.add(item)
-                        }
+                        if (!fileExists(item)) { error "Отсутствует обязательный элемент: ${item}" }
                     }
-                    if (!missing.isEmpty()) {
-                        error "Отсутствуют обязательные элементы: ${missing.join(', ')}"
-                    }
-                    echo "Структура проекта валидна."
+                    echo "Валидация пройдена успешно."
                 }
+            }
+        }
+
+        stage('Lint') {
+            steps {
+                sh 'pip install flake8'
+                sh 'flake8 src tests app.py'
             }
         }
 
@@ -46,38 +67,53 @@ pipeline {
                 expression { params.RUN_TESTS == true }
             }
             steps {
-                // Запуск тестов
-                sh 'python3 -m unittest discover -s tests -v'
+                sh 'pip install coverage'
+                sh 'coverage run -m unittest discover -s tests -v'
+                sh 'coverage xml -o coverage.xml'
+                archiveArtifacts artifacts: 'coverage.xml', fingerprint: true
             }
         }
 
-        stage('Build') {
+        stage('Build Image') {
             steps {
                 script {
-                    def commitSha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
-                    // Создаём файл с информацией о сборке
-                    writeFile file: 'build-info.txt', text: "Номер сборки Jenkins: ${env.BUILD_NUMBER}\nSHA коммита: ${commitSha}\n"
+                    // Создаем build-info.txt
+                    def sha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    writeFile file: 'build-info.txt', text: "SHA: ${sha}\nВетка: ${params.GIT_BRANCH}\nСборка: ${env.BUILD_NUMBER}\nОбраз: ${env.IMAGE_TAG}\n"
                     
-                    // Создаём архив (включая скрытые файлы, если есть)
-                    sh 'tar -czf app.tar.gz * .[!.]* 2>/dev/null || tar -czf app.tar.gz *'
+                    // Сборка Docker-образа
+                    sh "docker build -t ${env.IMAGE_TAG} ."
+                    
+                    archiveArtifacts artifacts: 'build-info.txt', fingerprint: true
                 }
             }
         }
 
-        stage('Archive') {
+        stage('Deploy') {
+            when {
+                expression { params.DEPLOY == true }
+            }
             steps {
-                archiveArtifacts artifacts: 'app.tar.gz', fingerprint: true
-                echo "Артефакт app.tar.gz сохранён."
+                sh "ansible-playbook ansible/deploy.yml --extra-vars 'image_tag=${env.IMAGE_TAG} app_port=${params.APP_PORT}'"
+            }
+        }
+
+        stage('Verify') {
+            when {
+                expression { params.DEPLOY == true }
+            }
+steps {
+                sh "curl --fail http://127.0.0.1:${params.APP_PORT}/health"
             }
         }
     }
 
-    post {
+         post {
         success {
-            echo "Сборка успешно завершена."
+            echo "Пайплайн успешно завершен."
         }
         failure {
-            echo "Сборка завершилась с ошибкой. Проверьте логи стадий."
+            echo "Пайплайн упал. Проверьте логи стадий."
         }
     }
 }
